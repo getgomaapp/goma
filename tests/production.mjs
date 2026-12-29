@@ -123,13 +123,25 @@ async function open(reverse = false) {
       files.set(id, { id, name: meta.name, data });
       return r.fulfill({ json: { id } });
     }
+    if (req.method() === "DELETE") {
+      const id = uri.pathname.split("/").pop();
+      assert.match(files.get(id).name, /predictions\.v2\./);
+      files.delete(id);
+      return r.fulfill({ status: 204 });
+    }
     if (uri.searchParams.has("spaces"))
       return r.fulfill({
         json: {
           files: (reverse
             ? [...files.values()].reverse()
             : [...files.values()]
-          ).map(({ id, name }) => ({ id, name, version: "1" })),
+          ).map(({ id, name, data }) => ({
+            id,
+            name,
+            version: "1",
+            size: String(JSON.stringify(data).length),
+            createdTime: new Date().toISOString(),
+          })),
         },
       });
     return r.fulfill({ json: files.get(uri.pathname.split("/").pop()).data });
@@ -333,7 +345,70 @@ try {
   await click("Google Drive に接続する");
   await click("ホームへ");
   assert.equal(keyFiles().length, 2);
-  await click("アカウントと同期");
+  await click("予想アプリ");
+  async function discard() {
+    await click("未判定の予想を見る");
+    await click(/同期 2/);
+    await click("この予想を削除");
+    await click("削除する");
+    await click("ゴミ箱と保存容量");
+    await expect(page.getByRole("button", { name: "完全削除" })).toBeEnabled();
+    await expect(page.getByText(/^[0-9.]+ (KB|B|MB)$/)).toBeVisible();
+  }
+  await discard();
+  await click("復元する");
+  await expect(page.getByText("予想を復元しました。")).toBeVisible();
+  await click("戻る");
+  await expect(
+    page.getByRole("heading", { name: "すべて同期済み" }),
+  ).toBeVisible();
+  await click("戻る");
+  await click("予想アプリ");
+  await discard();
+  await click("完全削除");
+  await click("キャンセル");
+  await click("完全削除");
+  await click("完全に削除する");
+  await expect(page.getByText("完全に削除しました。")).toBeVisible();
+  await expect(page.getByText("ゴミ箱は空です。")).toBeVisible();
+  assert.ok(
+    [...files.values()].some(
+      (f) => f.name.includes(".cut.v3.") && f.data.ciphertext,
+    ),
+  );
+  const fresh = await open(true);
+  for (const label of [
+    "Google Drive に接続する",
+    "ホームへ",
+    "予想アプリ",
+    "未判定の予想を見る",
+  ])
+    await fresh.click(label);
+  await expect(fresh.page.locator(".excerpt")).toHaveText(["同期 3"]);
+  // Advance the trusted sync clock on this fixture only, without changing the OS.
+  await fresh.click(/同期 3/);
+  await fresh.click("この予想を削除");
+  await fresh.click("削除する");
+  await fresh.click("ゴミ箱と保存容量");
+  await expect(
+    fresh.page.getByRole("button", { name: "完全削除" }),
+  ).toBeEnabled();
+  await fresh.click("戻る");
+  await fresh.page.route(url + "index.html", (r) =>
+    r.fulfill({
+      status: 200,
+      headers: { date: new Date(Date.now() + 31 * 86400000).toUTCString() },
+    }),
+  );
+  await fresh.click("同期状態を再確認");
+  await expect(
+    fresh.page.getByRole("heading", { name: "すべて同期済み" }),
+  ).toBeVisible();
+  await fresh.click("ゴミ箱と保存容量");
+  await expect(fresh.page.getByText("ゴミ箱は空です。")).toBeVisible();
+  await fresh.page.close();
+  await click("戻る");
+  console.log("Drive size, trash, restore, purge, clean-device recovery OK");
   await click("ログアウト");
   await click("ログアウトする");
   await expect(

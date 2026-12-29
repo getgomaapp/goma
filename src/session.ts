@@ -93,21 +93,25 @@ export function useSession() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void sync(), 600);
   }
-  async function sync() {
+  async function sync(purge?: string) {
     const u = owner.current;
     if (!u || running.current || saving.current) return;
     if (!sandbox && !navigator.onLine) {
       setError("オフラインです。接続後に再試行します。");
       return;
     }
+    if (purge) {
+      saving.current = true;
+      setBusy(true);
+    }
     running.current = true;
     setSyncing(true);
     setError("");
     try {
       const base = current.current,
-        result = await syncDrive(u, base);
+        result = await syncDrive(u, base, purge);
       // Local edits made during a network request must survive the acknowledgement.
-      if (saving.current || current.current !== base) {
+      if ((!purge && saving.current) || current.current !== base) {
         schedule();
         return;
       }
@@ -117,12 +121,17 @@ export function useSession() {
         publish(result);
         loaded.current = true;
         setReady(true);
+        return true;
       } finally {
         saving.current = false;
       }
     } catch (e) {
       setError(message(e));
     } finally {
+      if (purge) {
+        saving.current = false;
+        setBusy(false);
+      }
       running.current = false;
       setSyncing(false);
     }

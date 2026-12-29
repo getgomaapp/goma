@@ -22,6 +22,7 @@ class Mock {
       id,
       name,
       version,
+      createdTime: new Date(0).toISOString(),
     }));
   }
   async create(name, data) {
@@ -31,6 +32,13 @@ class Mock {
   }
   async get(id) {
     return structuredClone(this.files.get(id).data);
+  }
+  async clock() {
+    return Date.now();
+  }
+  async removeBody(id) {
+    assert.match(this.files.get(id).name, /predictions\.v2\./);
+    this.files.delete(id);
   }
   async removeLegacy(id) {
     assert.match(this.files.get(id).name, /predictions\.v1\./);
@@ -155,4 +163,149 @@ test("legacy originals survive failed verification and are removed only after a 
     restored.changes.find((r) => r.id === change.id).value.question,
     entry.question,
   );
+});
+
+import { day, restore, trash, plan } from "../src/retention.ts";
+const deleted = { type: "deleted" };
+test("the 30/90 day windows start at deletion/replacement and respect later Drive timestamps", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const edited = add(local, "record", { ...entry, text: "latest" });
+  const s = await device.sync(edited);
+  const at = s.changes[1].at;
+  assert.equal(plan(s, at + 90 * day - 1).length, 0);
+  assert.equal(
+    plan(s, at + 90 * day, undefined, new Map([[s.changes[1].id, at + 1]]))
+      .length,
+    0,
+  );
+  drive.clock = async () => at + 90 * day;
+  const clean = await device.sync(s);
+  assert.equal(clean.changes[0].value.type, "pruned");
+  assert.equal(heads(clean).get("record")[0].value.text, "latest");
+  drive.clock = async () => 0;
+  const d = await device.sync(add(clean, "record", deleted));
+  const expires = trash(d)[0].expires;
+  assert.equal(plan(d, expires - 1).length, 0);
+  assert.equal(
+    plan(d, expires, undefined, new Map([[d.changes[2].id, expires]])).length,
+    0,
+  );
+  drive.clock = async () => expires;
+  const done = await device.sync(d);
+  assert.equal(trash(done).length, 0);
+  assert.equal(drive.records().length, 1);
+  assert.equal(drive.keys().length, 2);
+  assert.equal(
+    (await (await drive.device()).device.sync(empty())).changes.filter(
+      (r) => r.value.type === "answer",
+    ).length,
+    0,
+  );
+});
+test("restoring reviewed annual data preserves notes, supports occupied slots and stale selection checks", async () => {
+  const v = {
+    ...entry,
+    kind: "年末",
+    year: 2026,
+    number: 1,
+    review: { note: "メモ", at: 5, result: "おしい" },
+  };
+  const d = add(add(empty(), "annual-2026-1", v), "annual-2026-1", deleted);
+  const id = trash(d)[0].item.id;
+  const next = restore(d, id);
+  assert.deepEqual(heads(next).get("annual-2026-1")[0].value, v);
+  assert.equal(trash(next).length, 0);
+  assert.throws(() => restore(next, id));
+  const reused = restore(add(d, "annual-2026-1", { ...v, text: "new" }), id);
+  assert.equal(heads(reused).size, 2);
+  assert.equal(heads(reused).get("annual-2026-1")[0].value.text, "new");
+});
+test("verified purge erases previous edits, retains unrelated data, and stale clients cannot re-upload purged data", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const prior = await device.sync(
+    add(local, "record", { ...entry, text: "second" }),
+  );
+  const d = await device.sync(
+    add(add(prior, "other", { ...entry, text: "safe" }), "record", deleted),
+  );
+  const id = trash(d)[0].item.id;
+  const clean = await device.sync(d, id);
+  assert.equal(
+    clean.changes.filter((c) => c.value.type === "pruned").length,
+    2,
+  );
+  assert.equal(trash(clean).length, 0);
+  assert.equal(heads(clean).get("other")[0].value.text, "safe");
+  const stale = (await drive.device()).device;
+  const seen = await stale.sync(prior);
+  assert.equal(heads(seen).get("record")[0].value.type, "deleted");
+  assert.equal(drive.records().length, 2);
+  const offline = add(prior, "record", { ...entry, text: "pending" });
+  const updated = await stale.sync(offline);
+  assert.equal(heads(updated).get("record").length, 2);
+  assert.equal(updated.pending.length, 0);
+  assert.equal(drive.records().length, 3);
+});
+test("a concurrent offline edit blocks a stale purge and expiry", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const d = await device.sync(add(local, "record", deleted));
+  const other = (await drive.device()).device;
+  drive.clock = async () => Date.now() + 150 * day;
+  const conflict = await other.sync(
+    add(local, "record", { ...entry, text: "offline" }),
+  );
+  assert.equal(trash(conflict)[0].conflict, true);
+  await assert.rejects(device.sync(d, change.id), /ほかの端末/);
+  assert.equal(drive.records().length, 3);
+});
+test("cut readback failure never removes a body; interrupted removal is retried safely", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const d = await device.sync(add(local, "record", deleted));
+  const get = drive.get.bind(drive);
+  drive.get = async (id) => {
+    const data = await get(id);
+    if (drive.files.get(id).name.includes(".cut.")) data.iv = "invalid";
+    return data;
+  };
+  await assert.rejects(device.sync(d, change.id), /復号/);
+  assert.equal(drive.records().length, 2);
+  drive.get = get;
+  const remove = drive.removeBody.bind(drive);
+  drive.removeBody = async () => {
+    throw Error("offline");
+  };
+  await assert.rejects(device.sync(d), /offline/);
+  assert.equal(drive.records().length, 2);
+  drive.removeBody = remove;
+  const clean = await device.sync(d);
+  assert.equal(trash(clean).length, 0);
+  assert.equal(drive.records().length, 1);
+  const marker = [...drive.files.values()].find((f) =>
+    f.name.includes(".cut."),
+  );
+  drive.files.delete(marker.id);
+  await assert.rejects(device.sync(clean), /見つかりません/);
+  await assert.rejects((await drive.device()).device.sync(empty()), /不足/);
+});
+test("restoration survives a pre-trash cache and a second deletion erases the original too", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const d = await device.sync(add(local, "record", deleted));
+  const live = await device.sync(restore(d, change.id));
+  const old = structuredClone(live);
+  delete old.changes.at(-1).restoredFrom;
+  const current = await device.sync(old);
+  assert.equal(trash(current).length, 0);
+  const discarded = await device.sync(add(current, "record", deleted));
+  const purged = await device.sync(discarded, trash(discarded)[0].item.id);
+  assert.equal(
+    purged.changes.filter((r) => r.value.type === "answer").length,
+    0,
+  );
+  assert.equal(drive.records().length, 2);
+  assert.equal(trash(await device.sync(old)).length, 0);
 });

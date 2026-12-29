@@ -1,4 +1,5 @@
 import { openDB } from "idb";
+import { plan, applyStubs } from "./retention.ts";
 import { empty, type Doc } from "./model.ts";
 import { EncryptedStore, type Remote } from "./vault-sync.ts";
 export type Account = { sub: string; email: string };
@@ -154,7 +155,8 @@ const remote: Remote = {
       const params = new URLSearchParams({
         spaces: "appDataFolder",
         q: "trashed = false and name contains 'goma.predictions.'",
-        fields: "nextPageToken,incompleteSearch,files(id,name,version)",
+        fields:
+          "nextPageToken,incompleteSearch,files(id,name,version,size,createdTime)",
         pageSize: "100",
         ...(pageToken ? { pageToken } : {}),
       });
@@ -171,6 +173,17 @@ const remote: Remote = {
     return files;
   },
   get: (id) => api("drive/v3/files/" + encodeURIComponent(id) + "?alt=media"),
+  async clock() {
+    const r = await fetch(new URL("index.html", document.baseURI), {
+      method: "HEAD",
+      cache: "no-store",
+      signal: AbortSignal.timeout(6000),
+    });
+    const time = Date.parse(r.headers.get("date") ?? "");
+    return r.ok && Number.isFinite(time) ? time : 0;
+  },
+  removeBody: (id) =>
+    api("drive/v3/files/" + encodeURIComponent(id), undefined, true),
   removeLegacy: (id) =>
     api("drive/v3/files/" + encodeURIComponent(id), undefined, true),
   async create(name, data) {
@@ -197,9 +210,16 @@ const remote: Remote = {
     return file.id;
   },
 };
-export async function syncDrive(u: Account, doc: Doc) {
-  if (sandbox) return { ...doc, pending: [], last: Date.now() };
+export async function syncDrive(u: Account, doc: Doc, purge?: string) {
+  if (sandbox) {
+    const d = { ...doc, pending: [], last: Date.now() };
+    const targets = plan(d, d.last, purge);
+    return {
+      ...d,
+      changes: applyStubs(d.changes, new Map(targets.map((r) => [r.id, r]))),
+    };
+  }
   if (storage?.account !== u.sub)
     throw Error("暗号鍵のアカウントが一致しません。");
-  return storage.sync(doc);
+  return storage.sync(doc, purge);
 }

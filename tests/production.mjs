@@ -47,6 +47,12 @@ let wrong = false,
   scopeGranted = true,
   unauthorized = false;
 let driveRequests = 0;
+const records = () =>
+  [...files.values()].filter((f) => f.name.startsWith("goma.predictions.v2."));
+const keyFiles = () =>
+  [...files.values()].filter((f) =>
+    f.name.startsWith("goma.predictions.key.v2."),
+  );
 const fakeToken = "goma-mock-token-only";
 const storage = async (page) =>
   JSON.stringify(await page.context().storageState({ indexedDB: true }));
@@ -113,8 +119,9 @@ async function open(reverse = false) {
         meta.parents[0] !== "appDataFolder"
       )
         throw Error("invalid Drive upload");
-      files.set(data.id, { id: data.id, name: meta.name, data });
-      return r.fulfill({ json: { id: data.id } });
+      const id = crypto.randomUUID();
+      files.set(id, { id, name: meta.name, data });
+      return r.fulfill({ json: { id } });
     }
     if (uri.searchParams.has("spaces"))
       return r.fulfill({
@@ -122,7 +129,7 @@ async function open(reverse = false) {
           files: (reverse
             ? [...files.values()].reverse()
             : [...files.values()]
-          ).map(({ id, name }) => ({ id, name })),
+          ).map(({ id, name }) => ({ id, name, version: "1" })),
         },
       });
     return r.fulfill({ json: files.get(uri.pathname.split("/").pop()).data });
@@ -240,16 +247,21 @@ try {
   await click(/→/);
   await expect(page.getByRole("alert")).toContainText("再接続");
   await expect(page.getByRole("button", { name: "ログアウト" })).toBeDisabled();
-  assert.equal(files.size, 0);
+  assert.equal(records().length, 0);
   const pending = await storage(page);
-  assert.ok(pending.includes("同期 1"));
+  assert.equal(keyFiles().length, 2);
+  assert.ok(pending.includes("ciphertext"));
+  assert.ok(!pending.includes("同期 1") && !pending.includes(question));
+  for (const f of keyFiles()) assert.ok(!pending.includes(f.data.material));
   assert.ok(!pending.includes(fakeToken));
   unauthorized = false;
   await click("Google Drive に再接続");
-  await expect(page.getByText("すべて同期済み")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "すべて同期済み" }),
+  ).toBeVisible();
   await click("戻る");
   await click("予想アプリ");
-  await expect.poll(() => files.size).toBe(1);
+  await expect.poll(() => records().length).toBe(1);
   const b = await open();
   await b.click("Google Drive に接続する");
   await b.click("ホームへ");
@@ -259,21 +271,23 @@ try {
   await b.click("テスト");
   await b.page.locator("textarea").fill("同期 2");
   await b.click("変更を保存する");
-  await expect.poll(() => files.size).toBe(2);
+  await expect.poll(() => records().length).toBe(2);
 
   await click("未判定の予想を見る");
   await click("テスト");
   await page.locator("textarea").fill("同期 3");
   await click("変更を保存する");
-  await expect.poll(() => files.size).toBe(3);
+  await expect.poll(() => records().length).toBe(3);
   await click(/未同期/);
   await click(/競合を比較/);
   await expect(page.getByText("同期 2")).toBeVisible();
   await expect(page.getByText("同期 3")).toBeVisible();
   await click("両方残す");
   await click("別々に保存する");
-  await expect.poll(() => files.size).toBe(5);
-  await expect(page.getByText("すべて同期済み")).toBeVisible();
+  await expect.poll(() => records().length).toBe(5);
+  await expect(
+    page.getByRole("heading", { name: "すべて同期済み" }),
+  ).toBeVisible();
   // Restore the same two answers in opposite Drive listing orders.
   const orders = [];
   for (const reverse of [false, true]) {
@@ -290,13 +304,43 @@ try {
   assert.deepEqual([...orders[0]].sort(), ["同期 2", "同期 3"]);
   assert.deepEqual(orders[0], orders[1]);
   const before = await storage(page);
-  assert.ok(before.includes("同期 3") && !before.includes(fakeToken));
+  assert.ok(before.includes("ciphertext") && !before.includes(fakeToken));
+  for (const value of [
+    question,
+    "同期 1",
+    "同期 2",
+    "同期 3",
+    ...keyFiles().map((f) => f.data.material),
+  ]) {
+    assert.ok(!before.includes(value));
+    assert.ok(!JSON.stringify(records()).includes(value));
+  }
+  assert.ok(
+    records().every((f) => f.data.ciphertext && f.data.iv && f.data.keyId),
+  );
+  // A failed unlock must not clear IndexedDB on the account selection screen.
+  await page.reload();
+  const copies = keyFiles();
+  for (const file of copies) files.delete(file.id);
+  await click("Google でログイン");
+  await click("Google Drive に接続する");
+  await expect(page.getByRole("alert")).toContainText("暗号鍵");
+  await click("アカウントを選び直す");
+  assert.equal(keyFiles().length, 0);
+  assert.ok((await storage(page)).includes("ciphertext"));
+  files.set(copies[0].id, copies[0]);
+  await click("Google でログイン");
+  await click("Google Drive に接続する");
+  await click("ホームへ");
+  assert.equal(keyFiles().length, 2);
+  await click("アカウントと同期");
   await click("ログアウト");
   await click("ログアウトする");
   await expect(
     page.getByRole("button", { name: "Google でログイン" }),
   ).toBeVisible();
   const after = await storage(page);
+  assert.ok(!after.includes("ciphertext"));
   assert.ok(
     !after.includes(question) &&
       !after.includes("同期 1") &&

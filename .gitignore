@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env*
+!.env.example
+playwright-report/
+test-results/
+.DS_Store
+
+goma-pwa.zip
+
+# Local design workspace and earlier standalone demo
+/build.py
+/*.figcraft
+/filter.png
+/flow.png
+/preview.png
+/demo.html

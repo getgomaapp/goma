@@ -1,0 +1,10 @@
+[
+  {
+    "id": "predictions",
+    "name": "予想アプリ",
+    "description": "未来の自分と答え合わせ。",
+    "schemaVersion": 1,
+    "route": "/apps/predictions",
+    "color": "#ffdb39"
+  }
+]

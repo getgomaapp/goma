@@ -31,6 +31,7 @@ import {
 } from "./model";
 import { sandbox, clientId, expired } from "./drive";
 import { useSession } from "./session";
+import { Storage } from "./Storage";
 import { Sync, Login } from "./Synchronization";
 import { Head, Btn, Seed, colors } from "./ui";
 import { History, clean } from "./History";
@@ -375,9 +376,11 @@ function App() {
         </>
       );
     }
+    if (page === "storage") return <Storage s={s} back={() => go("sync")} />;
     if (page === "sync")
       return (
         <Sync
+          manage={() => go("storage")}
           s={s}
           back={() => {
             initDone(true);
@@ -875,14 +878,18 @@ function App() {
             {x.question}
             <h2>{x.text}</h2>
           </article>
-          判定と結果メモも一覧から削除します。同期用の履歴には残ります。
+          判定・結果メモもゴミ箱に移します。30日後から同期時に自動で完全削除します。
           <Btn
             color="red"
             icon={Trash2}
             on={() =>
-              put(chosen.record, { type: "deleted" }, chosen, () =>
-                go("deleted"),
-              )
+              put(chosen.record, { type: "deleted" }, chosen, () => {
+                choose(undefined);
+                Q("");
+                A("");
+                M("");
+                go("deleted");
+              })
             }
           >
             削除する
@@ -894,6 +901,7 @@ function App() {
       return (
         <>
           {top("予想を削除しました", "DELETED")}
+          <Btn on={() => go("storage")}>ゴミ箱と保存容量</Btn>
           <Seed />
           <Btn
             color="mint"

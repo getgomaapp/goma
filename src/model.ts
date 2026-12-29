@@ -37,6 +37,7 @@ const value = z.discriminatedUnion("type", [
   z.object({ type: z.literal("skip"), year: z.number(), number: z.number() }),
   z.object({ type: z.literal("deadline"), at: z.number() }),
   z.object({ type: z.literal("deleted") }),
+  z.object({ type: z.literal("pruned") }),
 ]);
 export const revision = z.object({
   device: z.string(),
@@ -47,6 +48,7 @@ export const revision = z.object({
   parents: z.array(z.string().uuid()),
   at: z.number(),
   value,
+  restoredFrom: z.string().uuid().optional(),
 });
 export type Revision = z.infer<typeof revision>;
 export type Answer = z.infer<typeof answer>;
@@ -66,6 +68,7 @@ export type Doc = {
   pending: string[];
   last: number;
   initialized: boolean;
+  bytes?: number;
 };
 export const empty = (): Doc => ({
   changes: [],
@@ -122,6 +125,9 @@ export function integrate(
     if (c.parents.some((p) => map.get(p)?.record !== c.record))
       throw Error("変更履歴が不足しています。再読み込みしてください。");
   const changes = [...map.values()];
+  const used = new Set(changes.flatMap((c) => c.parents));
+  if (changes.some((c) => c.value.type === "pruned" && !used.has(c.id)))
+    throw Error("整理済みの履歴に続く記録がありません。同期を停止しました。");
   return {
     ...doc,
     changes,

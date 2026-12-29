@@ -103,6 +103,8 @@ function Version({ r }: { r: Revision }) {
             </p>
           )}
         </>
+      ) : v.type === "pruned" ? (
+        "整理済み"
       ) : v.type === "deleted" ? (
         "削除済み"
       ) : v.type === "skip" ? (
@@ -117,10 +119,12 @@ export function Sync({
   s,
   back,
   logout,
+  manage,
 }: {
   s: Session;
   back: () => void;
   logout: () => void;
+  manage: () => void;
 }) {
   const [selected, select] = useState(""),
     [confirm, setConfirm] = useState(""),
@@ -327,6 +331,7 @@ export function Sync({
       >
         {reconnect ? "Google Drive に再接続" : "同期状態を再確認"}
       </Btn>
+      <Btn on={manage}>ゴミ箱と保存容量</Btn>
       <Btn disabled={block} icon={LogOut} on={() => out(true)}>
         ログアウト
       </Btn>

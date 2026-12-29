@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { heads, integrate, empty, add, resolve } from "../src/model.ts";
+import {
+  compareCreated,
+  heads,
+  integrate,
+  empty,
+  add,
+  resolve,
+} from "../src/model.ts";
 const a = {
   type: "answer",
   kind: "年末",
@@ -38,4 +45,20 @@ test("reject incomplete and unsupported data", () => {
   assert.throws(() =>
     integrate(empty(), [{ ...base.changes[0], schemaVersion: 2 }], new Set()),
   );
+});
+
+test("equal deadlines use creation time then stable record ID across edits", () => {
+  const first = { ...row[0], record: "z", value: { ...a, created: 1 } };
+  const second = { ...row[0], record: "a" };
+  const third = { ...row[1], record: "b" };
+  for (const entries of [
+    [third, first, second],
+    [second, third, first],
+  ]) {
+    assert.deepEqual(
+      entries.sort(compareCreated).map((e) => e.record),
+      ["z", "a", "b"],
+    );
+  }
+  assert.equal(compareCreated(row[0], row[1]), 0);
 });

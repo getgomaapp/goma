@@ -19,6 +19,7 @@ import text from "../questions.txt?raw";
 import {
   add,
   heads,
+  compareCreated,
   localDate,
   format,
   labels,
@@ -115,7 +116,7 @@ function App() {
   const when = (x: Answer) => (x.kind === "年末" ? deadline(x.year!) : x.due);
   const pending = list
       .filter((e) => !e.value.review)
-      .sort((a, b) => when(a.value) - when(b.value)),
+      .sort((a, b) => when(a.value) - when(b.value) || compareCreated(a, b)),
     ready = pending.filter(
       (e) =>
         when(e.value) <= now &&
@@ -647,7 +648,9 @@ function App() {
       return (
         <>
           {top("未判定の予想", "MY PREDICTIONS")}
-          <small>全{pending.length}件 / 答え合わせ日が近い順</small>
+          <small>
+            全{pending.length}件 / 答え合わせ日時順（同日時は作成順）
+          </small>
           <input
             type="search"
             placeholder="お題・回答で検索"

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { format, localDate, labels, type Entry } from "./model";
+import { compareCreated, format, localDate, labels, type Entry } from "./model";
 import { Btn, Head, Chip, Day } from "./ui";
 import { SlidersHorizontal, Trash2, ChevronRight } from "lucide-react";
 export const clean = {
@@ -49,8 +49,8 @@ export function History({
     })
     .sort((a, b) =>
       f.sort === "予想日順"
-        ? b.value.created - a.value.created
-        : b.value.review!.at - a.value.review!.at,
+        ? compareCreated(b, a)
+        : b.value.review!.at - a.value.review!.at || compareCreated(b, a),
     );
   const item = items.find((r) => r.id === detail);
   if (item) {

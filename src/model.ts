@@ -48,6 +48,15 @@ export type Revision = z.infer<typeof revision>;
 export type Answer = z.infer<typeof answer>;
 export type Value = Revision["value"];
 export type Entry = Revision & { value: Answer };
+// 「両方残す」では作成日時も同じになる。編集で変わらないレコードIDを
+// 端末の言語設定に依存しない順序で比較する。
+export function compareCreated(a: Entry, b: Entry) {
+  return (
+    a.value.created - b.value.created ||
+    (a.record < b.record ? -1 : a.record > b.record ? 1 : 0)
+  );
+}
+
 export type Doc = {
   changes: Revision[];
   pending: string[];

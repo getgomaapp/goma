@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -43,7 +44,7 @@ const files = new Map(),
   errors = [];
 let wrong = false;
 const url = "http://127.0.0.1:" + server.address().port + "/goma/";
-async function open() {
+async function open(reverse = false) {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   page.setDefaultTimeout(4500);
   page.on("pageerror", (e) => {
@@ -83,7 +84,10 @@ async function open() {
     if (uri.searchParams.has("spaces"))
       return r.fulfill({
         json: {
-          files: [...files.values()].map(({ id, name }) => ({ id, name })),
+          files: (reverse
+            ? [...files.values()].reverse()
+            : [...files.values()]
+          ).map(({ id, name }) => ({ id, name })),
         },
       });
     return r.fulfill({ json: files.get(uri.pathname.split("/").pop()).data });
@@ -134,6 +138,21 @@ try {
   await click("別々に保存する");
   await expect.poll(() => files.size).toBe(5);
   await expect(page.getByText("すべて同期済み")).toBeVisible();
+  // Restore the same two answers in opposite Drive listing orders.
+  const orders = [];
+  for (const reverse of [false, true]) {
+    const client = await open(reverse);
+    await client.click("Google Drive に接続する");
+    await client.click("ホームへ");
+    await client.click("予想アプリ");
+    await client.click("未判定の予想を見る");
+    const answers = client.page.locator(".excerpt");
+    await expect(answers).toHaveCount(2);
+    orders.push(await answers.allTextContents());
+    await client.page.close();
+  }
+  assert.deepEqual([...orders[0]].sort(), ["同期 2", "同期 3"]);
+  assert.deepEqual(orders[0], orders[1]);
   await click("ログアウト");
   await click("ログアウトする");
   await expect(

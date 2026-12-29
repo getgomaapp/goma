@@ -89,6 +89,14 @@ VITE_GOOGLE_CLIENT_ID=1234567890-xxxxxxxx.apps.googleusercontent.com
 - ログイン用の秘密鍵や運営者のデータベースはありません。ブラウザでは平文を扱います。エンドツーエンド暗号化ではありません。
 - 旧 demo.html は独立したサンプルです。公開ビルドに含まれません。
 
+## ブラウザの保護
+
+公開ビルドでは vite.config.js が HTML の先頭に CSP を追加します。開発サーバーは HMR のため対象外です。アプリのリソースは同一オリジンを基本とし、外部のスクリプト・通信先は [Google Identity Services](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)、アカウント確認、Drive の利用箇所に限定します。プライバシーポリシーはスクリプトを許可しません。
+
+埋め込み時はログインやアプリを起動せず、直接開くよう案内します。HTML の meta では [frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors) を指定できません。埋め込み自体の禁止には配信元の HTTP ヘッダーが必要です。
+
+npm run test:drive で本番相当の CSP、埋め込み時の動作、オフラインでの再表示、模擬認証・同期時の CSP 違反を検査します。外部サービスを追加するときは通信先とテストを併せて確認してください。
+
 ## 開発者向け検証
 
 ```sh

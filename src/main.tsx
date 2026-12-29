@@ -39,14 +39,6 @@ const questions = text
   .trim()
   .split(/\r?\n/)
   .map((s) => s.replaceAll("|", ""));
-if (clientId) {
-  const script = document.createElement("script");
-  script.src = "https://accounts.google.com/gsi/client";
-  script.async = true;
-  document.head.append(script);
-}
-if (import.meta.env.PROD && "serviceWorker" in navigator)
-  navigator.serviceWorker.register("./sw.js").catch(console.error);
 function calendar(at: number) {
   const stamp = (n: number) =>
     new Date(n).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
@@ -972,4 +964,18 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+// A meta CSP cannot enforce frame-ancestors on static hosting.
+const root = document.getElementById("root")!;
+if (window.self === window.top) {
+  if (clientId) {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    document.head.append(script);
+  }
+  if (import.meta.env.PROD && "serviceWorker" in navigator)
+    navigator.serviceWorker.register("./sw.js").catch(console.error);
+  createRoot(root).render(<App />);
+} else {
+  root.textContent = "goma はブラウザで直接開いてください。";
+}

@@ -1,4 +1,8 @@
 import { z } from "zod";
+
+// Avoid even the dynamic-code capability probe under the production CSP.
+z.config({ jitless: true });
+
 export const labels = ["合ってる", "おしい", "合っていない"] as const;
 function identify() {
   if (typeof window === "undefined") return crypto.randomUUID();

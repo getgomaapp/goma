@@ -57,6 +57,15 @@ export function useSession() {
     });
     owner.current = u;
   }
+  const loaded = useRef(false);
+  function releaseSession() {
+    clearTimeout(timer.current);
+    release.current();
+    owner.current = undefined;
+    loaded.current = false;
+    forget();
+    publish(empty());
+  }
   async function login(drive = false) {
     if (saving.current || running.current) return;
     saving.current = true;
@@ -67,12 +76,13 @@ export function useSession() {
       setUser(u);
       if (!drive) return;
       if (!owner.current) await acquire(u);
-      const saved = await read(u);
+      const saved = ready ? current.current : await read(u);
       publish(saved);
       saving.current = false;
       await sync();
-      if (saved.initialized) setReady(true);
+      if (!ready && !loaded.current) releaseSession();
     } catch (e) {
+      if (!ready) releaseSession();
       setError(message(e));
     } finally {
       setBusy(false);
@@ -95,7 +105,7 @@ export function useSession() {
     setError("");
     try {
       const base = current.current,
-        result = await syncDrive(base);
+        result = await syncDrive(u, base);
       // Local edits made during a network request must survive the acknowledgement.
       if (saving.current || current.current !== base) {
         schedule();
@@ -105,6 +115,7 @@ export function useSession() {
       try {
         await store(u, result);
         publish(result);
+        loaded.current = true;
         setReady(true);
       } finally {
         saving.current = false;
@@ -140,6 +151,7 @@ export function useSession() {
     if (running.current || saving.current) return false;
     const d = current.current;
     if (
+      (error && d.changes.length) ||
       d.pending.length ||
       [...heads(d).values()].some((row) => row.length > 1)
     ) {
@@ -150,12 +162,9 @@ export function useSession() {
     saving.current = true;
     try {
       if (owner.current && !sandbox) await clear(owner.current);
-      release.current();
-      owner.current = undefined;
-      forget();
+      releaseSession();
       setReady(false);
       setUser(undefined);
-      publish(empty());
       setError("");
       return true;
     } catch (e) {

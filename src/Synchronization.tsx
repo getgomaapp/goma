@@ -25,14 +25,15 @@ export function Login({ s }: { s: Session }) {
           <h1>Google Drive に接続</h1>
           <article>{user.email}</article>
           <article className="mint">
-            <h2>goma 専用の保存場所</h2>予想と結果を、あなたの Google Drive
-            のアプリ専用領域に保存します。他の写真や書類は読み取りません。
+            <h2>goma 専用の保存場所</h2>
+            予想と結果は端末で暗号化します。記録と復号用の鍵は、あなたの Google
+            Drive のアプリ専用領域に保存します。他の写真や書類は読み取りません。
           </article>
           <p>
-            次の Google の画面で、アプリデータへのアクセスを許可してください。
+            以前の記録は自動で暗号化します。初回は完了まで画面を開いたままにしてください。
           </p>
           <Btn disabled={busy} on={() => s.login(true)} color="yellow">
-            {busy ? "記録を確認中…" : "Google Drive に接続する"}
+            {busy ? "鍵と記録を確認中…" : "Google Drive に接続する"}
           </Btn>
           <Btn disabled={busy} on={() => s.logout()} icon={ArrowLeft}>
             アカウントを選び直す
@@ -128,7 +129,13 @@ export function Sync({
   const group = rows.find((g) => g.some((r) => r.id === selected));
   const pending = s.doc.pending.length,
     reconnect = expired(),
-    block = !!(pending || rows.length || s.busy || s.syncing);
+    block = !!(
+      pending ||
+      rows.length ||
+      s.busy ||
+      s.syncing ||
+      (s.error && s.doc.changes.length)
+    );
   const account = (
     <article>
       <small>Google アカウント</small>
@@ -269,6 +276,19 @@ export function Sync({
         保存先　{sandbox ? "このブラウザのみ" : "Google Drive（アプリ専用）"}
       </article>
       {s.error && <p role="alert">{s.error}</p>}
+      {!sandbox && (
+        <details>
+          <summary>暗号化保存について</summary>
+          <p>
+            端末と Drive の予想・履歴は AES-256-GCM
+            で暗号化します。鍵とその予備は同じ Drive に保存されます。
+          </p>
+          <p>
+            機種変更前に「すべて同期済み」を確認してください。Drive
+            のアプリデータを削除すると鍵も失われ、端末に残った記録も復元できなくなります。
+          </p>
+        </details>
+      )}
       {rows.map((row) => (
         <Btn
           key={row[0].id}

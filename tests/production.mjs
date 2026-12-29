@@ -42,7 +42,14 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const browser = await chromium.launch({ channel: "chrome" });
 const files = new Map(),
   errors = [];
-let wrong = false;
+let wrong = false,
+  verified = true,
+  scopeGranted = true,
+  unauthorized = false;
+let driveRequests = 0;
+const fakeToken = "goma-mock-token-only";
+const storage = async (page) =>
+  JSON.stringify(await page.context().storageState({ indexedDB: true }));
 const url = "http://127.0.0.1:" + server.address().port + "/goma/";
 async function open(reverse = false) {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
@@ -51,10 +58,16 @@ async function open(reverse = false) {
     errors.push(e);
     console.log(e);
   });
+  // Keep even unexpected requests local to the fixture.
+  await page.route("**/*", (r) => {
+    if (r.request().url().startsWith(url)) return r.continue();
+    errors.push(new Error("Unexpected external request"));
+    return r.abort();
+  });
   await page.route("https://accounts.google.com/gsi/client", (r) =>
     r.fulfill({
       contentType: "application/javascript",
-      body: `window.google={accounts:{oauth2:{initTokenClient:c=>({requestAccessToken(){c.callback({access_token:'mock',expires_in:3600,scope:c.scope})}})}}}`,
+      body: `window.google={accounts:{oauth2:{initTokenClient:c=>({requestAccessToken(){c.callback({access_token:'${fakeToken}',expires_in:3600,scope:${scopeGranted ? "c.scope" : JSON.stringify("openid email")}})}})}}}`,
     }),
   );
   await page.route("https://openidconnect.googleapis.com/**", (r) =>
@@ -62,13 +75,19 @@ async function open(reverse = false) {
       json: {
         sub: wrong ? "other" : "test",
         email: "tester@example.com",
-        email_verified: true,
+        email_verified: verified,
       },
     }),
   );
   await page.route("https://www.googleapis.com/**", (r) => {
     const req = r.request(),
       uri = new URL(req.url());
+    driveRequests++;
+    assert.equal(req.headers().authorization, "Bearer " + fakeToken);
+    assert.ok(!req.url().includes(fakeToken));
+    if (unauthorized) return r.fulfill({ status: 401, json: { error: {} } });
+    if (uri.pathname === "/drive/v3/files")
+      assert.equal(uri.searchParams.get("spaces"), "appDataFolder");
     if (req.method() === "POST") {
       const raw = req.postDataBuffer().toString().split("\r\n");
       const meta = JSON.parse(raw[3]),
@@ -100,31 +119,60 @@ async function open(reverse = false) {
   return { page, click };
 }
 try {
+  verified = false;
+  const unverified = await open();
+  await expect(unverified.page.getByRole("alert")).toContainText("確認済み");
+  await unverified.page.close();
+  verified = true;
+  scopeGranted = false;
+  const denied = await open();
+  await denied.click("Google Drive に接続する");
+  await expect(denied.page.getByRole("alert")).toContainText(
+    "許可が完了していません",
+  );
+  await denied.page.close();
+  scopeGranted = true;
   const a = await open(),
     { click, page } = a;
   wrong = true;
   await click("Google Drive に接続する");
   await page.getByText(/アカウントが違います/).waitFor();
+  assert.equal(driveRequests, 0);
   wrong = false;
   await click("Google Drive に接続する");
   await click("初めて使う");
   await click("予想アプリ");
   await click("予想する");
   await click("カスタマイズ予想");
-  await page.locator("input:not([type])").fill("テスト");
+  const question = "テスト <b>見出し</b>";
+  await page.locator("input:not([type])").fill(question);
   await page.locator("textarea").fill("同期 1");
+  unauthorized = true;
   await click("予想を保存する");
+  await click(/→/);
+  await expect(page.getByRole("alert")).toContainText("再接続");
+  await expect(page.getByRole("button", { name: "ログアウト" })).toBeDisabled();
+  assert.equal(files.size, 0);
+  const pending = await storage(page);
+  assert.ok(pending.includes("同期 1"));
+  assert.ok(!pending.includes(fakeToken));
+  unauthorized = false;
+  await click("Google Drive に再接続");
+  await expect(page.getByText("すべて同期済み")).toBeVisible();
+  await click("戻る");
+  await click("予想アプリ");
   await expect.poll(() => files.size).toBe(1);
   const b = await open();
   await b.click("Google Drive に接続する");
   await b.click("ホームへ");
   await b.click("予想アプリ");
   await b.click("未判定の予想を見る");
+  await expect(b.page.getByRole("heading", { name: question })).toBeVisible();
   await b.click("テスト");
   await b.page.locator("textarea").fill("同期 2");
   await b.click("変更を保存する");
   await expect.poll(() => files.size).toBe(2);
-  await click("予想アプリに戻る");
+
   await click("未判定の予想を見る");
   await click("テスト");
   await page.locator("textarea").fill("同期 3");
@@ -153,11 +201,23 @@ try {
   }
   assert.deepEqual([...orders[0]].sort(), ["同期 2", "同期 3"]);
   assert.deepEqual(orders[0], orders[1]);
+  const before = await storage(page);
+  assert.ok(before.includes("同期 3") && !before.includes(fakeToken));
   await click("ログアウト");
   await click("ログアウトする");
   await expect(
     page.getByRole("button", { name: "Google でログイン" }),
   ).toBeVisible();
+  const after = await storage(page);
+  assert.ok(
+    !after.includes(question) &&
+      !after.includes("同期 1") &&
+      !after.includes("同期 3"),
+  );
+  assert.ok(!after.includes(fakeToken));
+  console.log(
+    "Unverified account, denied scope, account mismatch, 401 recovery and logout storage checks OK",
+  );
   if (errors.length) throw errors[0];
   console.log(
     "Production subpath, login, sync, restore, conflict resolution, logout OK",

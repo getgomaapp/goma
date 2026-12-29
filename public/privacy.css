@@ -1,0 +1,21 @@
+body {
+  max-width: 44em;
+  margin: 4vh auto;
+  padding: 20px;
+  font: 16px/1.85 system-ui;
+  background: #fff9ed;
+  color: #161519;
+}
+h1 {
+  font-size: 24px;
+}
+h2 {
+  font-size: 19px;
+  border-bottom: 3px solid;
+}
+b {
+  font-size: 32px;
+}
+a {
+  color: #402baf;
+}

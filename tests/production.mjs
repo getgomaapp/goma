@@ -53,7 +53,23 @@ const storage = async (page) =>
 const url = "http://127.0.0.1:" + server.address().port + "/goma/";
 async function open(reverse = false) {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
-  page.setDefaultTimeout(4500);
+  page.setDefaultTimeout(6000);
+  await page.exposeFunction("reportPolicyViolation", (directive) => {
+    errors.push(new Error("Unexpected CSP violation: " + directive));
+  });
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) =>
+      window.reportPolicyViolation(
+        [
+          event.effectiveDirective,
+          event.blockedURI,
+          event.sourceFile,
+          event.lineNumber,
+          event.columnNumber,
+        ].join(" "),
+      ),
+    );
+  });
   page.on("pageerror", (e) => {
     errors.push(e);
     console.log(e);
@@ -118,7 +134,79 @@ async function open(reverse = false) {
   await click("Google でログイン");
   return { page, click };
 }
+async function checkBrowserPolicy() {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const external = [];
+  await page.route("**/*", (route) => {
+    const target = route.request().url();
+    if (target.startsWith(url)) return route.continue();
+    external.push(target);
+    return route.abort();
+  });
+
+  // A framed app must not start sign-in or load the Google SDK.
+  const host = new URL("/host", url).href;
+  await page.route(host, (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<iframe src="${url}"></iframe>`,
+    }),
+  );
+  await page.goto(host);
+  const frame = page.frameLocator("iframe");
+  await expect(
+    frame.getByText("goma はブラウザで直接開いてください。"),
+  ).toBeVisible();
+  await expect(frame.getByRole("button")).toHaveCount(0);
+  assert.deepEqual(external, []);
+
+  // Use a local fixture and observe browser enforcement, not just meta text.
+  await page.route("https://accounts.google.com/gsi/client", (route) =>
+    route.fulfill({ contentType: "application/javascript", body: "" }),
+  );
+  await page.goto(url);
+  await expect(
+    page.getByRole("button", { name: "Google でログイン" }),
+  ).toBeVisible();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Google でログイン" }),
+  ).toBeVisible();
+  await page.context().setOffline(false);
+  for (const file of ["", "privacy.html"]) {
+    if (file) await page.goto(url + file);
+    await expect(page.locator('link[rel="stylesheet"]').first()).toHaveCount(1);
+    assert.ok(await page.evaluate(() => document.styleSheets.length > 0));
+    await page.evaluate(() => {
+      window.blocked = [];
+      document.addEventListener("securitypolicyviolation", (e) =>
+        window.blocked.push(e.effectiveDirective),
+      );
+      const inline = document.createElement("script");
+      inline.textContent = "/* inert test */";
+      document.head.append(inline);
+      const script = document.createElement("script");
+      script.src = "https://blocked.invalid/fixture.js";
+      document.head.append(script);
+      void fetch("https://blocked.invalid/fixture").catch(() => {});
+    });
+    await page.waitForFunction(
+      () =>
+        window.blocked.filter((d) => d === "script-src-elem").length === 2 &&
+        window.blocked.includes("connect-src"),
+    );
+  }
+  assert.deepEqual(external, []);
+  await page.close();
+  console.log(
+    "CSP enforcement, embedded UI guard, styles and offline startup OK",
+  );
+}
 try {
+  await checkBrowserPolicy();
   verified = false;
   const unverified = await open();
   await expect(unverified.page.getByRole("alert")).toContainText("確認済み");

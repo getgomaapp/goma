@@ -113,13 +113,14 @@ export function integrate(
 ) {
   const map = new Map(doc.changes.map((c) => [c.id, c]));
   for (const r of remote) {
+    if (map.get(r.id) === r) continue;
     const item = revision.parse(r);
     if (
       map.has(item.id) &&
       JSON.stringify(map.get(item.id)) !== JSON.stringify(item)
     )
       throw Error("同じ版の内容が一致しません。同期を停止しました。");
-    map.set(item.id, item);
+    if (!map.has(item.id)) map.set(item.id, item);
   }
   for (const c of map.values())
     if (c.parents.some((p) => map.get(p)?.record !== c.record))

@@ -101,6 +101,8 @@ async function open(reverse = false) {
       },
     }),
   );
+  const previous = new Map();
+  let cursor = 0;
   await page.route("https://www.googleapis.com/**", (r) => {
     const req = r.request(),
       uri = new URL(req.url());
@@ -108,6 +110,35 @@ async function open(reverse = false) {
     assert.equal(req.headers().authorization, "Bearer " + fakeToken);
     assert.ok(!req.url().includes(fakeToken));
     if (unauthorized) return r.fulfill({ status: 401, json: { error: {} } });
+    if (uri.pathname === "/drive/v3/changes/startPageToken") {
+      previous.clear();
+      for (const [id, f] of files) previous.set(id, f);
+      return r.fulfill({ json: { startPageToken: String(++cursor) } });
+    }
+    if (uri.pathname === "/drive/v3/changes") {
+      assert.equal(uri.searchParams.get("spaces"), "appDataFolder");
+      assert.equal(uri.searchParams.get("pageToken"), String(cursor));
+      const changes = [];
+      for (const [id, f] of files)
+        if (previous.get(id) !== f)
+          changes.push({
+            fileId: id,
+            file: {
+              id,
+              name: f.name,
+              size: String(JSON.stringify(f.data).length),
+              version: "1",
+              createdTime: new Date().toISOString(),
+            },
+          });
+      for (const id of previous.keys())
+        if (!files.has(id)) changes.push({ fileId: id, removed: true });
+      previous.clear();
+      for (const [id, f] of files) previous.set(id, f);
+      return r.fulfill({
+        json: { changes, newStartPageToken: String(++cursor) },
+      });
+    }
     if (uri.pathname === "/drive/v3/files")
       assert.equal(uri.searchParams.get("spaces"), "appDataFolder");
     if (req.method() === "POST") {

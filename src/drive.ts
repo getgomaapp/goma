@@ -1,3 +1,5 @@
+import type { CacheIO } from "./local-cache";
+import { DriveIndex } from "./drive-index";
 import { openDB } from "idb";
 import { plan, applyStubs } from "./retention.ts";
 import { empty, type Doc } from "./model.ts";
@@ -101,22 +103,48 @@ const db = openDB("goma-" + import.meta.env.BASE_URL, 1, {
   },
 });
 const key = (u: Account) => u.sub + ":predictions";
+async function cacheIO(u: Account): Promise<CacheIO> {
+  const database = await db;
+  const part = (id: string) => [key(u), id];
+  return {
+    async read(ids) {
+      const tx = database.transaction("accounts", "readonly");
+      return Promise.all(ids.map((id) => tx.store.get(part(id))));
+    },
+    async write(manifest, changed, old) {
+      const tx = database.transaction("accounts", "readwrite", {
+        durability: "strict",
+      });
+      await Promise.all([
+        tx.done,
+        tx.store.put({ manifest }, key(u)),
+        ...[...changed].map(([id, box]) => tx.store.put(box, part(id))),
+        ...old.map((id) => tx.store.delete(part(id))),
+      ]);
+    },
+  };
+}
 export async function read(u: Account): Promise<Doc> {
   const local = await (await db).get("accounts", key(u));
   if (sandbox) return local ?? empty();
-  const next = new EncryptedStore(u.sub, remote);
-  const doc = await next.unlock(local);
+  const next = new EncryptedStore(u.sub, makeRemote());
+  const doc = await next.unlock(local, await cacheIO(u));
   storage = next;
   return doc;
 }
 export async function store(u: Account, d: Doc) {
   if (!sandbox && storage?.account !== u.sub)
     throw Error("暗号鍵のアカウントが一致しません。");
-  const value = sandbox ? d : await storage!.cache(d);
-  await (await db).put("accounts", value, key(u));
+  if (sandbox) await (await db).put("accounts", d, key(u));
+  else await storage!.local.write(d, await cacheIO(u));
 }
 export async function clear(u: Account) {
-  await (await db).delete("accounts", key(u));
+  const tx = (await db).transaction("accounts", "readwrite");
+  await Promise.all([
+    tx.done,
+    tx.store.delete(key(u)),
+    tx.store.delete(IDBKeyRange.bound([key(u)], [key(u), []])),
+  ]);
 }
 async function api(path: string, body?: Blob, remove = false) {
   if (expired()) throw Error("Google Drive に再接続してください。");
@@ -147,69 +175,53 @@ async function api(path: string, body?: Blob, remove = false) {
   }
   return r.json();
 }
-const remote: Remote = {
-  async list() {
-    const files = [];
-    let pageToken = "";
-    do {
-      const params = new URLSearchParams({
-        spaces: "appDataFolder",
-        q: "trashed = false and name contains 'goma.predictions.'",
-        fields:
-          "nextPageToken,incompleteSearch,files(id,name,version,size,createdTime)",
-        pageSize: "100",
-        ...(pageToken ? { pageToken } : {}),
+function makeRemote(): Remote {
+  const index = new DriveIndex(api);
+  async function remove(id: string) {
+    await api("drive/v3/files/" + encodeURIComponent(id), undefined, true);
+    index.expect(id, false);
+  }
+  return {
+    list: (force) => index.list(force),
+    get: (id) => api("drive/v3/files/" + encodeURIComponent(id) + "?alt=media"),
+    async clock() {
+      const r = await fetch(new URL("index.html", document.baseURI), {
+        method: "HEAD",
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000),
       });
-      const page = await api("drive/v3/files?" + params);
-      if (page.incompleteSearch || !Array.isArray(page.files))
-        throw Error("記録の確認が完了していません。");
-      for (const file of page.files) {
-        if (!file.id || !file.name)
-          throw Error("Drive のファイルを確認できません。");
-        files.push(file);
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    return files;
-  },
-  get: (id) => api("drive/v3/files/" + encodeURIComponent(id) + "?alt=media"),
-  async clock() {
-    const r = await fetch(new URL("index.html", document.baseURI), {
-      method: "HEAD",
-      cache: "no-store",
-      signal: AbortSignal.timeout(6000),
-    });
-    const time = Date.parse(r.headers.get("date") ?? "");
-    return r.ok && Number.isFinite(time) ? time : 0;
-  },
-  removeBody: (id) =>
-    api("drive/v3/files/" + encodeURIComponent(id), undefined, true),
-  removeLegacy: (id) =>
-    api("drive/v3/files/" + encodeURIComponent(id), undefined, true),
-  async create(name, data) {
-    const boundary = "goma_" + crypto.randomUUID();
-    const part = (value: unknown) =>
-      "--" +
-      boundary +
-      "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-      JSON.stringify(value) +
-      "\r\n";
-    const body = new Blob(
-      [
-        part({ name, parents: ["appDataFolder"] }),
-        part(data),
-        "--" + boundary + "--\r\n",
-      ],
-      { type: "multipart/related; boundary=" + boundary },
-    );
-    const file = await api(
-      "upload/drive/v3/files?uploadType=multipart&fields=id",
-      body,
-    );
-    if (!file.id) throw Error("保存を確認できません。");
-    return file.id;
-  },
-};
+      const time = Date.parse(r.headers.get("date") ?? "");
+      return r.ok && Number.isFinite(time) ? time : 0;
+    },
+    removeBody: remove,
+    removeLegacy: remove,
+    removeSnapshot: remove,
+    async create(name, data) {
+      const boundary = "goma_" + crypto.randomUUID();
+      const part = (value: unknown) =>
+        "--" +
+        boundary +
+        "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+        JSON.stringify(value) +
+        "\r\n";
+      const body = new Blob(
+        [
+          part({ name, parents: ["appDataFolder"] }),
+          part(data),
+          "--" + boundary + "--\r\n",
+        ],
+        { type: "multipart/related; boundary=" + boundary },
+      );
+      const file = await api(
+        "upload/drive/v3/files?uploadType=multipart&fields=id",
+        body,
+      );
+      if (!file.id) throw Error("保存を確認できません。");
+      index.expect(file.id, true);
+      return file.id;
+    },
+  };
+}
 export async function syncDrive(u: Account, doc: Doc, purge?: string) {
   if (sandbox) {
     const d = { ...doc, pending: [], last: Date.now() };

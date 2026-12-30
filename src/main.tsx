@@ -90,7 +90,8 @@ function App() {
     [back, B] = useState("pending"),
     [init, initDone] = useState(false),
     [notify, setNotify] = useState(false),
-    [search, find] = useState("");
+    [search, find] = useState(""),
+    [limit, more] = useState(20);
   useEffect(() => {
     const i = setInterval(() => tick(Date.now()), 10000);
     return () => clearInterval(i);
@@ -149,6 +150,7 @@ function App() {
             : "同期済み";
   const app = registry.find((a) => a.id === "predictions")!;
   function go(p: string) {
+    if (p === "pending") more(20);
     P(p);
     tick(Date.now());
     warn("");
@@ -639,7 +641,10 @@ function App() {
           <Btn on={() => go("dash")}>予想アプリに戻る</Btn>
         </>
       );
-    if (page === "pending")
+    if (page === "pending") {
+      const matches = pending.filter((e) =>
+        (e.value.question + e.value.text).includes(search),
+      );
       return (
         <>
           {top("未判定の予想", "MY PREDICTIONS")}
@@ -650,25 +655,34 @@ function App() {
             type="search"
             placeholder="お題・回答で検索"
             value={search}
-            onChange={(e) => find(e.target.value)}
+            onChange={(e) => {
+              find(e.target.value);
+              more(20);
+            }}
           />
-          {pending
-            .filter((e) => (e.value.question + e.value.text).includes(search))
-            .map((e) => (
-              <button className="card" key={e.id} onClick={() => edit(e)}>
-                <div className="row">
-                  <small>{format(when(e.value))}</small>
-                  <PenLine />
-                </div>
-                <h3>{e.value.question}</h3>
-                <div className="excerpt">{e.value.text}</div>
-              </button>
-            ))}
+          <small>
+            {search && matches.length + "件該当　"}
+            {Math.min(matches.length, limit)}件表示
+          </small>
+          {matches.slice(0, limit).map((e) => (
+            <button className="card" key={e.id} onClick={() => edit(e)}>
+              <div className="row">
+                <small>{format(when(e.value))}</small>
+                <PenLine />
+              </div>
+              <h3>{e.value.question}</h3>
+              <div className="excerpt">{e.value.text}</div>
+            </button>
+          ))}
+          {matches.length > limit && (
+            <Btn on={() => more(limit + 20)}>さらに表示</Btn>
+          )}
           <Btn on={() => go("menu")} color="yellow">
             予想する
           </Btn>
         </>
       );
+    }
     if (page === "edit")
       return (
         <>

@@ -309,3 +309,138 @@ test("restoration survives a pre-trash cache and a second deletion erases the or
   assert.equal(drive.records().length, 2);
   assert.equal(trash(await device.sync(old)).length, 0);
 });
+
+function dataset(count = 115) {
+  const changes = Array.from({ length: count }, (_, i) => ({
+    ...change,
+    id: crypto.randomUUID(),
+    record: "r-" + i,
+    value: { ...change.value, text: "test-" + i },
+  }));
+  return {
+    ...empty(),
+    initialized: true,
+    changes,
+    pending: changes.map((c) => c.id),
+  };
+}
+class SnapshotDrive extends Mock {
+  snapshots() {
+    return [...this.files.values()].filter((f) =>
+      f.name.includes(".snapshot."),
+    );
+  }
+  async removeSnapshot(id) {
+    assert.match(this.files.get(id).name, /\.snapshot\.v4\./);
+    this.files.delete(id);
+  }
+}
+test("snapshot restores unchanged files, fetches late writes and falls back on damaged ciphertext", async () => {
+  const drive = new SnapshotDrive(),
+    { device } = await drive.device();
+  const original = dataset();
+  const doc = await device.sync(original);
+  assert.equal(drive.snapshots().length, 1);
+  assert.equal(drive.records().length, 115);
+  const updated = await device.sync(
+    add(doc, "r-5", { ...entry, text: "latest" }),
+  );
+  const get = drive.get.bind(drive);
+  let downloads = 0;
+  drive.get = async (id) => {
+    if (drive.files.get(id)?.name.includes(".predictions.v2.")) downloads++;
+    return get(id);
+  };
+  const restored = await (await drive.device()).device.sync(empty());
+  assert.equal(downloads, 1);
+  assert.deepEqual(new Set(restored.changes), new Set(updated.changes));
+  drive.snapshots()[0].data.ciphertext = "bad";
+  downloads = 0;
+  const recovered = await (await drive.device()).device.sync(empty());
+  assert.equal(downloads, 116);
+  assert.deepEqual(new Set(recovered.changes), new Set(updated.changes));
+  assert.equal(drive.snapshots().length, 1);
+  assert.notEqual(drive.snapshots()[0].data.ciphertext, "bad");
+  const originalFile = drive.records()[0];
+  originalFile.version = "2";
+  originalFile.data.iv = "bad";
+  await assert.rejects((await drive.device()).device.sync(empty()), /復号/);
+  assert.equal(drive.records().length, 116);
+  drive.files.delete(originalFile.id);
+  await assert.rejects((await drive.device()).device.sync(empty()), /元の記録/);
+});
+test("purge also removes cached snapshot, old browser with offline edit still sees a conflict", async () => {
+  const drive = new SnapshotDrive(),
+    { device } = await drive.device();
+  const original = await device.sync(dataset());
+  const file = drive.snapshots()[0];
+  const deleted = await device.sync(add(original, "r-3", { type: "deleted" }));
+  const remove = drive.removeSnapshot.bind(drive);
+  drive.removeSnapshot = async () => {
+    throw Error("interrupted");
+  };
+  await assert.rejects(
+    device.sync(deleted, trash(deleted)[0].item.id),
+    /interrupted/,
+  );
+  assert.equal(drive.records().length, 116);
+  drive.removeSnapshot = remove;
+  const done = await device.sync(deleted);
+  assert.equal(drive.files.has(file.id), false);
+  assert.equal(trash(done).length, 0);
+  const other = (await drive.device()).device;
+  const conflict = await other.sync(
+    add(original, "r-3", { ...entry, text: "offline" }),
+  );
+  assert.equal(heads(conflict).get("r-3").length, 2);
+  assert.equal(conflict.pending.length, 0);
+  assert.equal(
+    conflict.changes.some((c) => c.value.text === "test-3"),
+    false,
+  );
+});
+test("segmented cache preserves unsent edits on failed transaction and detects missing or swapped parts", async () => {
+  const drive = new Mock(),
+    { device } = await drive.device();
+  const doc = dataset(240),
+    parts = new Map();
+  let header, writeCount;
+  const io = {
+    read: async (ids) => ids.map((id) => parts.get(id)),
+    write: async (manifest, changes, old) => {
+      header = { manifest };
+      writeCount = changes.size;
+      for (const [id, value] of changes) parts.set(id, value);
+      for (const id of old) parts.delete(id);
+    },
+  };
+  const original = await device.cache(doc);
+  assert.deepEqual((await drive.device(original)).doc, doc);
+  await device.local.write(doc, io);
+  assert.equal(writeCount, 3);
+  const edit = add(doc, "r-6", { ...entry, text: "pending" });
+  await assert.rejects(
+    device.local.write(edit, {
+      ...io,
+      write: async () => {
+        throw Error("quota");
+      },
+    }),
+    /quota/,
+  );
+  const reload = async () =>
+    new EncryptedStore(account, drive).unlock(header, io);
+  assert.deepEqual(await reload(), doc);
+  await device.local.write(edit, io);
+  assert.equal(writeCount, 1);
+  assert.equal(parts.size, 3);
+  assert.deepEqual(await reload(), edit);
+  const [a, b] = parts.keys();
+  const saved = parts.get(a);
+  parts.set(a, parts.get(b));
+  await assert.rejects(reload(), /復号/);
+  parts.delete(a);
+  await assert.rejects(reload(), /暗号化/);
+  parts.set(a, saved);
+  assert.deepEqual(await reload(), edit);
+});

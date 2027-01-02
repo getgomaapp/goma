@@ -456,3 +456,15 @@ progress::-webkit-progress-value {
     padding-inline: 6px;
   }
 }
+.questions {
+  margin: 0;
+  padding-left: 2.4em;
+}
+.questions li::marker {
+  font-weight: bold;
+}
+.questions li + li {
+  margin-top: 12px;
+  border-top: 1px dashed var(--ink);
+  padding-top: 12px;
+}

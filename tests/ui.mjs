@@ -21,6 +21,11 @@ try {
   await click("予想アプリ");
   await shot("dashboard");
   await click("予想する");
+  await click("年末のプリセット100問を見る");
+  const questions = page.getByRole("listitem");
+  await expect(questions).toHaveCount(100);
+  await expect(questions.first()).toHaveText("今年、読み終える本は全部で何冊？");
+  await click("予想の選択に戻る");
   await click("年末答え合わせを予想");
   await click("スキップ");
   await page.getByText(/Q. 002/).waitFor();

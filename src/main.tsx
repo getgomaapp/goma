@@ -542,6 +542,9 @@ function App() {
             <br />
             好きなところでスキップできます。
           </button>
+          <Btn icon={List} on={() => go("questions")}>
+            年末のプリセット{questions.length}問を見る
+          </Btn>
           <button className="card mint" onClick={() => edit()}>
             <div className="row">
               <b>02 / CUSTOM</b>
@@ -560,6 +563,24 @@ function App() {
           >
             未判定の予想を見る
           </Btn>
+        </>
+      );
+    if (page === "questions")
+      return (
+        <>
+          <Head
+            title="年末答え合わせの問題一覧"
+            tag="YEAR END"
+            back={() => go("menu")}
+          />
+          <article>
+            <ol className="questions">
+              {questions.map((question, index) => (
+                <li key={index}>{question}</li>
+              ))}
+            </ol>
+          </article>
+          <Btn on={() => go("menu")}>予想の選択に戻る</Btn>
         </>
       );
     if (page === "year")

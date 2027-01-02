@@ -26,6 +26,7 @@ const answer = z.object({
   text: z.string(),
   created: z.number(),
   due: z.number(),
+  groupId: z.string().optional(),
   year: z.number().optional(),
   number: z.number().optional(),
   review: z
@@ -34,6 +35,7 @@ const answer = z.object({
 });
 const value = z.discriminatedUnion("type", [
   answer,
+  z.object({ type: z.literal("group"), name: z.string(), at: z.number() }),
   z.object({ type: z.literal("skip"), year: z.number(), number: z.number() }),
   z.object({ type: z.literal("deadline"), at: z.number() }),
   z.object({ type: z.literal("deleted") }),

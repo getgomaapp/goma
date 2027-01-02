@@ -24,7 +24,9 @@ try {
   await click("年末のプリセット100問を見る");
   const questions = page.getByRole("listitem");
   await expect(questions).toHaveCount(100);
-  await expect(questions.first()).toHaveText("今年、読み終える本は全部で何冊？");
+  await expect(questions.first()).toHaveText(
+    "今年、読み終える本は全部で何冊？",
+  );
   await click("予想の選択に戻る");
   await click("年末答え合わせを予想");
   await click("スキップ");
@@ -36,10 +38,49 @@ try {
   await expect(page.getByText("2 / 100")).toBeVisible();
   await click("予想アプリに戻る");
   await click("予想する");
+  await click("カスタマイズ予想グループを編集");
+  const groupName = page.getByLabel("グループ名");
+  const date = page.getByLabel("答え合わせ日時");
+  await groupName.fill("削除確認用");
+  await click("グループを作成");
+  await click("削除確認用");
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("グループを削除");
+  await expect(page.getByText("削除確認用")).toHaveCount(0);
+  await groupName.fill("予備");
+  await click("グループを作成");
+  await expect(groupName).toHaveValue("");
+  await groupName.fill("天気");
+  await date.fill("2099-12-31T20:00");
+  await click("グループを作成");
+  await expect(page.getByText("天気", { exact: true })).toBeVisible();
+  await click("予想の選択に戻る");
   await click("カスタマイズ予想");
+  await page.getByLabel("グループ").selectOption({ label: "天気" });
+  await expect(page.locator("input[type=datetime-local]")).toHaveCount(0);
+  await page.getByLabel("お題").fill("明日の天気");
+  await page.locator("textarea").fill("雪");
+  await click("予想を保存して新しい予想をする");
+  await expect(page.getByLabel("お題")).toHaveValue("");
+  await expect(page.locator("textarea")).toHaveValue("");
+  await expect(page.locator("option:checked")).toHaveText("天気");
+  await click("戻る");
+  await click("カスタマイズ予想グループを編集");
+  await click("天気");
+  await expect(
+    page.getByRole("button", { name: "グループを削除" }),
+  ).toBeDisabled();
+  await groupName.fill("週間天気");
+  await date.fill("2025-12-31T20:00");
+  await click("変更を保存する");
+  await expect(groupName).toHaveValue("");
+  await click("予想の選択に戻る");
+  await click("カスタマイズ予想");
+  await expect(page.locator("option:checked")).toHaveText("週間天気");
+  await page.getByLabel("グループ").selectOption({ label: "予備" });
   await page.locator("input:not([type])").fill("今日は晴れ？");
   await page.locator("textarea").fill("快晴");
-  await page.locator("input[type=datetime-local]").fill("2025-12-31T20:00");
+
   await click("予想を保存する");
   await click("予想アプリに戻る");
   await click("答え合わせをする");
@@ -52,7 +93,7 @@ try {
   await click("期間を指定");
   await click("解除");
   await click("1件の結果を見る");
-  await click("今日は晴れ");
+  await click("明日の天気");
   await expect(page.getByText("曇り")).toBeVisible();
   await click("この予想を削除");
   await click("削除する");

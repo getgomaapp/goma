@@ -50,6 +50,7 @@ main {
   background: var(--mint);
 }
 button,
+select,
 input,
 textarea,
 article,
@@ -337,6 +338,7 @@ hr {
 .btn .chip {
   margin-left: auto;
 }
+select,
 input,
 textarea {
   display: block;
@@ -345,6 +347,9 @@ textarea {
   font-weight: 600;
   appearance: none;
   min-height: 53px;
+}
+select {
+  appearance: auto;
 }
 input[type="datetime-local"],
 input[type="date"] {

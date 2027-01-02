@@ -281,6 +281,11 @@ try {
   await click("初めて使う");
   await click("予想アプリ");
   await click("予想する");
+  await click("カスタマイズ予想グループを編集");
+  await page.getByLabel("グループ名").fill("同期グループ");
+  await click("グループを作成");
+  await click("予想の選択に戻る");
+  await expect.poll(() => records().length).toBe(1);
   await click("カスタマイズ予想");
   const question = "テスト <b>見出し</b>";
   await page.locator("input:not([type])").fill(question);
@@ -290,7 +295,7 @@ try {
   await click(/→/);
   await expect(page.getByRole("alert")).toContainText("再接続");
   await expect(page.getByRole("button", { name: "ログアウト" })).toBeDisabled();
-  assert.equal(records().length, 0);
+  assert.equal(records().length, 1);
   const pending = await storage(page);
   assert.equal(keyFiles().length, 2);
   assert.ok(pending.includes("ciphertext"));
@@ -304,7 +309,7 @@ try {
   ).toBeVisible();
   await click("戻る");
   await click("予想アプリ");
-  await expect.poll(() => records().length).toBe(1);
+  await expect.poll(() => records().length).toBe(2);
   const b = await open();
   await b.click("Google Drive に接続する");
   await b.click("ホームへ");
@@ -312,22 +317,25 @@ try {
   await b.click("未判定の予想を見る");
   await expect(b.page.getByRole("heading", { name: question })).toBeVisible();
   await b.click("テスト");
+  await expect(b.page.locator("select option:checked")).toHaveText(
+    "同期グループ",
+  );
   await b.page.locator("textarea").fill("同期 2");
   await b.click("変更を保存する");
-  await expect.poll(() => records().length).toBe(2);
+  await expect.poll(() => records().length).toBe(3);
 
   await click("未判定の予想を見る");
   await click("テスト");
   await page.locator("textarea").fill("同期 3");
   await click("変更を保存する");
-  await expect.poll(() => records().length).toBe(3);
+  await expect.poll(() => records().length).toBe(4);
   await click(/未同期/);
   await click(/競合を比較/);
   await expect(page.getByText("同期 2")).toBeVisible();
   await expect(page.getByText("同期 3")).toBeVisible();
   await click("両方残す");
   await click("別々に保存する");
-  await expect.poll(() => records().length).toBe(5);
+  await expect.poll(() => records().length).toBe(6);
   await expect(
     page.getByRole("heading", { name: "すべて同期済み" }),
   ).toBeVisible();

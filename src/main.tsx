@@ -35,6 +35,7 @@ import { Storage } from "./Storage";
 import { Sync, Login } from "./Synchronization";
 import { Head, Btn, Seed, colors } from "./ui";
 import { History, clean } from "./History";
+import { PredictionGroups, type Group } from "./PredictionGroups";
 import "./style.css";
 const questions = text
   .trim()
@@ -107,13 +108,37 @@ function App() {
     const v = groups.get("deadline-" + y)?.[0]?.value;
     return v?.type === "deadline" ? v.at : new Date(y, 11, 31, 20).getTime();
   };
-  const when = (x: Answer) => (x.kind === "年末" ? deadline(x.year!) : x.due);
+  const customGroups = singles.filter(
+    (r): r is Group => r.value.type === "group",
+  );
+  const byId = new Map(customGroups.map((g) => [g.record, g]));
+  const groupCounts = new Map<string, number>();
+  for (const rows of all)
+    for (const { value: v } of rows)
+      if (v.type === "answer" && !v.review && v.groupId)
+        groupCounts.set(v.groupId, (groupCounts.get(v.groupId) ?? 0) + 1);
+  const [groupId, setGroupId] = useState("");
+  const preference = "goma:last-group:" + s.user?.sub;
+  function selectGroup(id: string) {
+    setGroupId(id);
+    try {
+      localStorage.setItem(preference, id);
+    } catch {
+      /* Storage may be unavailable. */
+    }
+  }
+  const selected = byId.get(groupId);
+  const when = (x: Answer) =>
+    x.kind === "年末"
+      ? deadline(x.year!)
+      : (byId.get(x.groupId ?? "")?.value.at ?? x.due);
   const pending = list
       .filter((e) => !e.value.review)
       .sort((a, b) => when(a.value) - when(b.value) || compareCreated(a, b)),
     ready = pending.filter(
       (e) =>
         when(e.value) <= now &&
+        (!e.value.groupId || (groups.get(e.value.groupId)?.length ?? 0) <= 1) &&
         (e.value.kind !== "年末" ||
           (groups.get("deadline-" + e.value.year)?.length ?? 0) <= 1),
     ),
@@ -171,6 +196,24 @@ function App() {
         throw Error(
           "ほかの端末で変更されました。最新の記録を開き直してください。",
         );
+      if (
+        value.type === "deleted" &&
+        base?.value.type === "group" &&
+        [...heads(d).values()].some((rows) =>
+          rows.some(
+            ({ value: v }) =>
+              v.type === "answer" && !v.review && v.groupId === record,
+          ),
+        )
+      )
+        throw Error("未判定の予想が残っています。");
+      if (
+        value.type === "answer" &&
+        value.groupId &&
+        !value.review &&
+        setting(d, value.groupId)?.id !== byId.get(value.groupId)?.id
+      )
+        throw Error("グループが変更されました。日時を確認してください。");
       return add(d, record, value);
     }, done);
   }
@@ -219,7 +262,19 @@ function App() {
     choose(item);
     Q(item?.value.question || "");
     A(item?.value.text || "");
-    D(localDate(item ? when(item.value) : Date.now() + 86400000));
+    let last = groupId;
+    try {
+      last = localStorage.getItem(preference) ?? last;
+    } catch {}
+    setGroupId(
+      item
+        ? (item.value.groupId ?? "")
+        : byId.has(last)
+          ? last
+          : customGroups.length === 1
+            ? customGroups[0].record
+            : "",
+    );
     go("edit");
   }
   function review(e?: Entry) {
@@ -233,6 +288,7 @@ function App() {
     go("delete");
   }
   function reset() {
+    setGroupId("");
     initDone(false);
     F(clean);
     choose(undefined);
@@ -550,10 +606,13 @@ function App() {
               <b>02 / CUSTOM</b>
               <ArrowRight />
             </div>
-            <h2>カスタマイズ予想</h2>お題も答え合わせの日も自由。
+            <h2>カスタマイズ予想</h2>グループを選んで自由に予想。
             <br />
             自分だけの予想を作ろう。
           </button>
+          <Btn icon={PenLine} on={() => go("groups")}>
+            カスタマイズ予想グループを編集
+          </Btn>
           <Btn
             icon={List}
             on={() => {
@@ -564,6 +623,15 @@ function App() {
             未判定の予想を見る
           </Btn>
         </>
+      );
+    if (page === "groups")
+      return (
+        <PredictionGroups
+          items={customGroups}
+          counts={groupCounts}
+          put={put}
+          back={() => go("menu")}
+        />
       );
     if (page === "questions")
       return (
@@ -688,7 +756,10 @@ function App() {
           {matches.slice(0, limit).map((e) => (
             <button className="card" key={e.id} onClick={() => edit(e)}>
               <div className="row">
-                <small>{format(when(e.value))}</small>
+                <small>
+                  {byId.get(e.value.groupId ?? "")?.value.name}{" "}
+                  {format(when(e.value))}
+                </small>
                 <PenLine />
               </div>
               <h3>{e.value.question}</h3>
@@ -712,61 +783,116 @@ function App() {
             x?.kind === "年末" ? "YEAR END" : "CUSTOM",
             x ? "pending" : "menu",
           )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!question.trim() || !answer.trim())
-                return warn("お題と予想を入力してください。");
-              const item: Answer = {
-                type: "answer",
-                kind: "カスタマイズ",
-                created: Date.now(),
-                ...x,
-                question: question.trim(),
-                text: answer.trim(),
-                due: new Date(due).getTime(),
-              };
-              const id = chosen?.record || crypto.randomUUID();
-              put(id, item, chosen, () => {
-                go(x ? "pending" : "saved");
-              });
-            }}
-          >
-            {x?.kind === "年末" ? (
-              <article className="yellow">{question}</article>
-            ) : (
+          {!x && !customGroups.length ? (
+            <>
+              <p>まずグループを作成して、答え合わせ日時を設定してください。</p>
+              <Btn color="yellow" on={() => go("groups")}>
+                カスタマイズ予想グループを編集
+              </Btn>
+            </>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const again =
+                  (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                    "value",
+                  ) === "again";
+                const targetDate =
+                  selected?.value.at ?? (x ? when(x) : undefined);
+                if (
+                  targetDate === undefined ||
+                  (!selected && x?.groupId && byId.has(x.groupId))
+                )
+                  return warn("グループを選択してください。");
+                if (!question.trim() || !answer.trim())
+                  return warn("お題と予想を入力してください。");
+                const item: Answer = {
+                  type: "answer",
+                  kind: "カスタマイズ",
+                  created: Date.now(),
+                  ...x,
+                  question: question.trim(),
+                  text: answer.trim(),
+                  groupId: selected?.record ?? x?.groupId,
+                  due: targetDate,
+                };
+                const id = chosen?.record || crypto.randomUUID();
+                put(id, item, chosen, () => {
+                  if (selected) selectGroup(selected.record);
+                  if (again) {
+                    choose(undefined);
+                    Q("");
+                    A("");
+                    go("edit");
+                    return;
+                  }
+                  D(localDate(item.due));
+                  go(x ? "pending" : "saved");
+                });
+              }}
+            >
+              {x?.kind === "年末" ? (
+                <article className="yellow">{question}</article>
+              ) : (
+                <>
+                  <label>
+                    グループ
+                    <select
+                      required={!x || byId.has(x.groupId ?? "")}
+                      value={selected?.record ?? ""}
+                      onChange={(e) => selectGroup(e.target.value)}
+                    >
+                      <option value="" disabled>
+                        {x && !byId.has(x.groupId ?? "")
+                          ? "未分類（従来の日時を維持）"
+                          : "グループを選択"}
+                      </option>
+                      {customGroups.map((g) => (
+                        <option key={g.record} value={g.record}>
+                          {g.value.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    お題
+                    <input
+                      required
+                      value={question}
+                      onChange={(e) => Q(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
               <label>
-                お題
-                <input
+                あなたの予想
+                <textarea
                   required
-                  value={question}
-                  onChange={(e) => Q(e.target.value)}
+                  value={answer}
+                  onChange={(e) => A(e.target.value)}
                 />
               </label>
-            )}
-            <label>
-              あなたの予想
-              <textarea
-                required
-                value={answer}
-                onChange={(e) => A(e.target.value)}
-              />
-            </label>
-            <label>
-              答え合わせ日時
-              <input
-                required
-                type="datetime-local"
-                disabled={x?.kind === "年末"}
-                value={due}
-                onChange={(e) => D(e.target.value)}
-              />
-            </label>
-            {error}
-            <Btn submit icon={Check} color="yellow">
-              {x ? "変更を保存する" : "予想を保存する"}
-            </Btn>
-          </form>
+              <p>
+                答え合わせ日時　
+                {selected
+                  ? format(selected.value.at)
+                  : x
+                    ? format(when(x))
+                    : "グループを選択してください"}
+              </p>
+              {error}
+              {!x && (
+                <button className="btn mint" type="submit" value="again">
+                  予想を保存して新しい予想をする
+                  <ArrowRight />
+                </button>
+              )}
+              <Btn submit icon={Check} color="yellow">
+                {x ? "変更を保存する" : "予想を保存する"}
+              </Btn>
+            </form>
+          )}
           {x && chosen && (
             <>
               {ready.some((r) => r.id === chosen.id) ? (
@@ -856,6 +982,7 @@ function App() {
                 chosen.record,
                 {
                   ...x,
+                  due: x.kind === "年末" ? x.due : when(x),
                   review: { at: Date.now(), result: labels[verdict], note },
                 },
                 chosen,
@@ -995,7 +1122,7 @@ function App() {
             className="sync"
             onClick={() => {
               if (
-                !["year", "edit", "result"].includes(page) ||
+                !["year", "edit", "result", "groups"].includes(page) ||
                 confirm("入力中の内容を破棄して同期画面に移動しますか？")
               )
                 go("sync");

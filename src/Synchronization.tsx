@@ -103,6 +103,8 @@ function Version({ r }: { r: Revision }) {
             </p>
           )}
         </>
+      ) : v.type === "group" ? (
+        v.name + "　" + format(v.at)
       ) : v.type === "pruned" ? (
         "整理済み"
       ) : v.type === "deleted" ? (
